@@ -234,6 +234,29 @@ function resultBlocks(content: unknown): unknown[] {
   return isRecord(content) ? [{ kind: 'json', data: content }] : [];
 }
 
+// The ACP kind of each kiro V3 built-in tool. kiro 3.8 writes a call once, while it is
+// pending, without its kind, so the kind is looked up from the tool name.
+const V3_TOOL_KINDS: Record<string, string> = {
+  execute_bash: 'execute',
+  read_file: 'read',
+  fs_write: 'edit',
+  fs_append: 'edit',
+  str_replace: 'edit',
+  delete_file: 'delete',
+  grep_search: 'search',
+  file_search: 'search',
+  list_directory: 'search',
+  web_fetch: 'fetch',
+};
+
+/** The server and tool a deferred call names in its `tool_id`, as `tool::<server>::<tool>`
+ *  or `<server>::<tool>`. Undefined for a built-in tool, named `tool::<tool>`. */
+function deferredMcpName(toolId: string | undefined): string | undefined {
+  const parts = toolId?.split('::') ?? [];
+  if (parts[0] === 'tool') parts.shift();
+  return parts.length === 2 && parts[0] && parts[1] ? `${parts[0]}/${parts[1]}` : undefined;
+}
+
 const START_SUFFIX = '-sub-agent-start';
 const COMPLETE_SUFFIX = '-sub-agent-complete';
 
@@ -342,14 +365,20 @@ export async function readV3Entries(file: string): Promise<TranscriptEntry[]> {
         const meta = isRecord(p._meta) ? (p._meta as { kiro?: KiroUpdateMeta }) : undefined;
         // An MCP call is stored as kiro's `tool_call` tool wrapping the real arguments.
         const args = p.args;
-        const input = p.toolName === 'tool_call' && isRecord(args) && 'arguments' in args ? args.arguments : args;
+        const deferred = p.toolName === 'tool_call' && isRecord(args) && 'arguments' in args;
+        const input = deferred ? args.arguments : args;
+        const toolName = str(p.toolName);
+        const kind = str(p.kind) ?? (toolName ? V3_TOOL_KINDS[toolName] : undefined);
         addTool({
           id,
           // A call kiro copied in from a kiro 2.x session has no kind, only 2.x's tool name,
           // which the web renders by.
-          name: kiroToolName({ title, _meta: meta }) ?? (p.kind === undefined ? str(p.toolName) : undefined),
-          title: title ?? str(p.toolName) ?? id,
-          kind: str(p.kind),
+          name:
+            kiroToolName({ title, _meta: meta }) ??
+            (deferred ? deferredMcpName(str(args.tool_id)) : undefined) ??
+            (kind === undefined ? toolName : undefined),
+          title: title ?? toolName ?? id,
+          kind,
           status: p.status === 'failed' ? 'failed' : 'completed',
           input,
           content: [],

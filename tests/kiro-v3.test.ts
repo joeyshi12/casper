@@ -187,6 +187,32 @@ describe("reading kiro's session store", () => {
     assert.equal(call.tool.name, 'subagent');
   });
 
+  it('reads the kind of a call kiro wrote only while it was pending', async () => {
+    writeV3Session(sessionsDir, {
+      id: 'pending-tools',
+      cwd: sessionsCwd,
+      messages: [
+        line({ type: 'user', content: 'go' }),
+        line({ type: 'tool_call', toolCallId: 'p1', toolName: 'execute_bash', title: 'Run Command', args: { command: 'ls' }, status: 'pending' }),
+        line({ type: 'tool_result', toolCallId: 'p1', content: 'Output:\na', success: true }),
+        line({ type: 'tool_call', toolCallId: 'p2', toolName: 'read_file', title: 'Read File', args: { path: '/x' }, status: 'pending' }),
+        line({
+          type: 'tool_call',
+          toolCallId: 'p3',
+          toolName: 'tool_call',
+          title: 'Tool Call',
+          args: { tool_id: 'tool::casper::show_choice', arguments: { lead_in: 'Pick', questions: [] } },
+          status: 'pending',
+        }),
+      ],
+    });
+    const items = await hydrateTranscript('pending-tools');
+    assert.deepEqual(texts(items), ['user:go', 'tool:execute:completed', 'tool:read:completed', 'tool:casper/show_choice:completed']);
+    const mcp = items.find((it) => it.type === 'tool_call' && it.tool.id === 'p3');
+    assert.ok(mcp?.type === 'tool_call');
+    assert.deepEqual(mcp.tool.input, { lead_in: 'Pick', questions: [] });
+  });
+
   it('shows once the turns kiro wrote again after a compaction it copied in from kiro 2.x', async () => {
     writeV3Session(sessionsDir, {
       id: 'imported-compaction',
